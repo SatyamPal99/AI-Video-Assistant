@@ -1,68 +1,62 @@
----
-title: AI Video Assistant
-emoji: 🎙️
-colorFrom: green
-colorTo: slate
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # 🎥 AI Video Assistant
 
 Turn any YouTube video, meeting recording, or local audio/video file into a **searchable, chat-ready knowledge base** — automatically transcribed, summarized, and broken down into action items, key decisions, and open questions.
 
-Give it a link or a file. Get back a title, a summary, action items, decisions, unresolved questions, and a chat interface to ask follow-up questions about the content — grounded in the transcript via Retrieval-Augmented Generation (RAG).
+Give it a link or a file. Get back a title, a summary, action items, key decisions, open questions, and a grounded Q&A chat interface powered by Retrieval-Augmented Generation (RAG).
 
 ---
 
 ## ✨ Features
 
 - **Two input sources** — paste a YouTube URL or upload a local audio/video file.
-- **Automatic audio pipeline** — downloads/converts the source, normalizes it to mono 16kHz WAV, and chunks long recordings for reliable transcription.
-- **Multilingual transcription**
-  - **English** — transcribed locally with **OpenAI Whisper** (no API cost, runs offline).
-  - **Hinglish** — routed to the **Sarvam AI** speech-to-text-translate API, which transcribes and translates code-mixed Hindi-English speech into English.
-- **LLM-powered analysis** (via **LangChain** + **Google Gemini**)
+- **Automatic audio pipeline** — downloads/converts the source via `yt-dlp` / `pydub` + FFmpeg, normalizes it to mono 16kHz WAV, and splits long recordings into 10-minute chunks.
+- **Multilingual speech-to-text**
+  - **English** — transcribed locally offline with **OpenAI Whisper** (`small` by default, zero API cost).
+  - **Hinglish** — sliced into 25-second pieces and routed to the **Sarvam AI** `/speech-to-text-translate` API (`saaras:v2.5`), producing English transcripts from code-mixed Hindi-English speech.
+- **LLM-powered analysis** (via **LangChain** + **Google Gemini** `gemini-3.5-flash-lite`)
   - Auto-generated meeting/video title
   - Map-reduce summarization for long transcripts
   - Structured extraction of **action items** (task, owner, deadline), **key decisions**, and **open questions**
-- **Chat with your transcript (RAG)** — transcript is embedded with HuggingFace sentence-transformers and indexed in **ChromaDB**, so you can ask natural-language questions and get answers grounded strictly in the source content (with a graceful fallback when the answer isn't in the transcript).
-- **Three ways to use it**
-  - A CLI pipeline for quick local runs
-  - A **Streamlit** app with a live progress UI
-  - A **Flask REST API** (async job queue with polling) backing a **React + Vite** single-page frontend
+  - Built-in rate-limit throttling and exponential backoff retries
+- **Chat with your transcript (RAG)** — embeds transcript chunks locally on CPU with HuggingFace `all-MiniLM-L6-v2` and indexes them in **ChromaDB**, answering follow-up questions strictly from transcript context.
+- **Multiple ways to run**
+  - **CLI** (`main.py`) for quick terminal runs
+  - **Streamlit UI** (`app_streamlit.py`) with dark theme, live progress logs, transcript search, and `.md`/`.txt` downloads
+  - **Flask REST API + React 18 / Vite SPA** (`app.py` + `frontend/`) with async background jobs and status polling
+  - **Docker Compose** (`docker-compose.yml`) bundling Nginx, Gunicorn, and FFmpeg
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-                ┌─────────────────┐
- YouTube URL /  │  audio_processor │  → download / convert → chunk (10 min chunks)
+                ┌──────────────────┐
+ YouTube URL /  │ audio_processor  │  → yt-dlp / pydub + FFmpeg → 10-min 16kHz WAV chunks
  local file ───►│    (utils/)      │
                 └────────┬─────────┘
                          ▼
-                ┌─────────────────┐
-                │   transcriber    │  Whisper (English) or Sarvam AI (Hinglish)
+                ┌──────────────────┐
+                │   transcriber    │  Whisper (English, local) or Sarvam AI (Hinglish, 25s slices)
                 │    (core/)       │
                 └────────┬─────────┘
+                         │
+         ┌───────────────┼─────────────────┐
+         ▼               ▼                 ▼
+  ┌─────────────┐ ┌─────────────┐  ┌──────────────┐
+  │ summarizer  │ │  extractor  │  │ vector_store │  ChromaDB + all-MiniLM-L6-v2
+  │(title +     │ │(action items│  │ + rag_engine │  (500-char chunks, top-k=4)
+  │ map-reduce) │ │ decisions,  │  └──────┬───────┘
+  └──────┬──────┘ │ questions)  │         │
+         │        └──────┬──────┘         │
+         └───────────────┼────────────────┘
                          ▼
-         ┌───────────────┼────────────────┐
-         ▼               ▼                ▼
-   ┌───────────┐  ┌─────────────┐  ┌─────────────┐
-   │summarizer │  │  extractor   │  │ vector_store │
-   │(title +   │  │ (action     │  │  + rag_engine│
-   │ summary)  │  │  items /    │  │  (ChromaDB + │
-   │           │  │  decisions /│  │  HuggingFace │
-   │           │  │  questions) │  │  embeddings) │
-   └───────────┘  └─────────────┘  └──────┬──────┘
-                                            ▼
-                                    Chat / Q&A over
-                                     the transcript
+              ┌────────────────────┐
+              │   llm_utils.py     │  Google Gemini (gemini-3.5-flash-lite)
+              │ (get_llm + retries)│  Lock + request delay + exponential backoff
+              └────────────────────┘
 ```
 
-Every interface (CLI, Streamlit, Flask API) wraps the **same core pipeline** (`utils/audio_processor.py` → `core/transcriber.py` → `core/summarizer.py` / `core/extractor.py` → `core/rag_engine.py`), so the logic is written once and reused everywhere.
+Every interface (CLI, Streamlit, Flask API) wraps the **same core pipeline** (`utils/audio_processor.py` → `core/transcriber.py` → `core/summarizer.py` / `core/extractor.py` → `core/rag_engine.py`).
 
 ---
 
@@ -70,14 +64,14 @@ Every interface (CLI, Streamlit, Flask API) wraps the **same core pipeline** (`u
 
 | Layer | Technology |
 |---|---|
-| Audio/video acquisition | `yt-dlp`, `pydub`, `ffmpeg-python` |
+| Audio/video acquisition | `yt-dlp`, `pydub`, `ffmpeg-python`, FFmpeg |
 | Speech-to-text | `openai-whisper` (local, English), Sarvam AI API (Hinglish) |
 | LLM orchestration | `LangChain`, `langchain-google-genai` (Gemini `gemini-3.5-flash-lite`) |
 | RAG / vector search | `ChromaDB`, `sentence-transformers` (`all-MiniLM-L6-v2`), `langchain-huggingface` |
-| Backend API | `Flask`, `Flask-CORS` |
-| Frontend | `React 18`, `Vite` |
+| Backend API | `Flask`, `Flask-CORS`, `Gunicorn` (Docker) |
+| Frontend SPA | `React 18`, `Vite 5`, `Nginx` (Docker) |
 | Interactive UI (alt.) | `Streamlit` |
-| Export | `reportlab`, `fpdf2` |
+| Export | Markdown / TXT download in Streamlit (`reportlab`, `fpdf2` in dependencies) |
 
 ---
 
@@ -85,24 +79,31 @@ Every interface (CLI, Streamlit, Flask API) wraps the **same core pipeline** (`u
 
 ```
 AI-Video-Assistant/
+├── .streamlit/
+│   └── config.toml            # Dark theme settings for Streamlit
 ├── core/
-│   ├── transcriber.py     # Whisper / Sarvam AI transcription
-│   ├── summarizer.py      # Title + map-reduce summary generation
-│   ├── extractor.py       # Action items / decisions / open questions
-│   ├── rag_engine.py      # RAG chain for chatting with the transcript
-│   └── vector_store.py    # ChromaDB + HuggingFace embeddings
+│   ├── llm_utils.py           # Centralized Gemini client + rate-limit lock & retries
+│   ├── transcriber.py         # Whisper (English) / Sarvam AI (Hinglish) transcription
+│   ├── summarizer.py          # Title + map-reduce summary generation
+│   ├── extractor.py           # Action items, key decisions, and open questions
+│   ├── vector_store.py        # ChromaDB + HuggingFace all-MiniLM-L6-v2 embeddings
+│   └── rag_engine.py          # LCEL RAG chain for transcript Q&A
 ├── utils/
-│   └── audio_processor.py # Download, convert, and chunk audio
-├── frontend/               # React + Vite single-page app
+│   └── audio_processor.py     # YouTube download, WAV normalization, and 10-min chunking
+├── frontend/                  # React + Vite single-page app
+│   ├── Dockerfile             # Multi-stage Node build + Nginx reverse proxy
+│   ├── nginx.conf
 │   └── src/
 │       ├── App.jsx
 │       ├── api.js
-│       └── components/     # SourceForm, Dashboard, ChatPanel, Waveform
-├── app.py                  # Flask REST API (async jobs + polling)
-├── app_streamlit.py        # Streamlit UI
-├── main.py                 # CLI entry point
-├── test.py                 # Sample pipeline run
-└── requirement.txt
+│       └── components/        # SourceForm, Dashboard, ChatPanel, Waveform
+├── app.py                     # Flask REST API (async job threads + polling)
+├── app_streamlit.py           # Streamlit web UI
+├── main.py                    # CLI entry point
+├── Dockerfile.backend         # CPU-only PyTorch + FFmpeg + Gunicorn image
+├── docker-compose.yml         # Local multi-container setup (Nginx + Flask)
+├── docker-compose.prod.yml    # Production compose using prebuilt GHCR images
+└── requirement.txt            # Python dependencies
 ```
 
 ---
@@ -111,11 +112,11 @@ AI-Video-Assistant/
 
 ### Prerequisites
 
-- Python ≥ 3.10
-- Node.js ≥ 18 (only if you want the React frontend)
-- [FFmpeg](https://ffmpeg.org/download.html) installed and on your `PATH`
-- A [Google AI Studio](https://aistudio.google.com/apikey) Gemini API key (required)
-- A [Sarvam AI](https://www.sarvam.ai) API key (optional — only needed for Hinglish transcription)
+- **Python** ≥ 3.10 (3.12 recommended)
+- **Node.js** ≥ 18 *(only needed for local React frontend development)*
+- **[FFmpeg](https://ffmpeg.org/download.html)** installed and available on `PATH` *(or `static-ffmpeg` for local Python)*
+- A **[Google AI Studio](https://aistudio.google.com/apikey)** Gemini API key *(required)*
+- A **[Sarvam AI](https://www.sarvam.ai)** API key *(optional — only needed for Hinglish transcription)*
 
 ### 1. Clone and install
 
@@ -132,12 +133,38 @@ Create a `.env` file in the project root:
 ```env
 GOOGLE_API_KEY=your_google_api_key
 GEMINI_MODEL=gemini-3.5-flash-lite       # optional, defaults to "gemini-3.5-flash-lite"
-SARVAM_API_KEY=your_sarvam_api_key        # optional, only for Hinglish
-WHISPER_MODEL=small                       # optional, defaults to "small"
-SARVAM_STT_MODEL=saaras:v2.5              # optional
+WHISPER_MODEL=small                      # optional: tiny, base, small, medium, large
+SARVAM_API_KEY=your_sarvam_api_key       # optional, only for Hinglish
+SARVAM_STT_MODEL=saaras:v2.5             # optional
+LLM_REQUEST_DELAY_SECONDS=3              # optional, delay between LLM calls
+LLM_MAX_RETRIES=4                        # optional, retries on 429/5xx errors
 ```
 
 ### 3. Run it — pick an interface
+
+**Streamlit UI (recommended for local use)**
+```bash
+streamlit run app_streamlit.py
+```
+Opens at `http://localhost:8501`.
+*(If YouTube downloads fail with HTTP 403, upgrade `yt-dlp`: `pip install -U yt-dlp`.)*
+
+**Flask API + React frontend**
+```bash
+# Terminal 1 — backend (http://localhost:5000)
+python app.py
+
+# Terminal 2 — frontend (http://localhost:5173)
+cd frontend
+npm install
+npm run dev
+```
+
+**Docker Compose (Flask + React + FFmpeg)**
+```bash
+docker compose up --build
+```
+Opens the app at `http://localhost` (Nginx serves the React build and proxies `/api/*` to the backend).
 
 **CLI**
 ```bash
@@ -145,45 +172,28 @@ python main.py
 # Enter a YouTube URL or local file path when prompted
 ```
 
-**Streamlit UI**
-```bash
-streamlit run app_streamlit.py
-pip install -U yt-dlp (if error unable to download video HTTP 403)
-```
-
-**Flask API + React frontend**
-```bash
-# Terminal 1 — backend
-python app.py            # serves the REST API on http://localhost:5000
-
-# Terminal 2 — frontend
-cd frontend
-npm install
-npm run dev               # serves the SPA on http://localhost:5173
-```
-
 ---
 
-## 🔌 API Reference (Flask backend)
+## 🔌 API Reference (Flask Backend)
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/process` | Starts an async pipeline job for a given `source` (URL or path) and `language`. Returns a `job_id`. |
-| `GET` | `/api/status/<job_id>` | Polls job status/stage; returns the full result once `status` is `done`. |
-| `POST` | `/api/chat` | Asks a question against a completed job's transcript via the RAG chain. |
-| `POST` | `/api/upload` | Uploads a local audio/video file and returns a server-side path to pass to `/api/process`. |
+| `POST` | `/api/upload` | Uploads a local audio/video file (`multipart/form-data`) and returns a server-side `path`. |
+| `POST` | `/api/process` | Starts an async pipeline job for `source` (URL or path) and `language` (`english`/`hinglish`). Returns `job_id`. |
+| `GET` | `/api/status/<job_id>` | Polls job `status` (`queued`, `processing`, `done`, `error`) and `stage`; includes `result` when `done`. |
+| `POST` | `/api/chat` | Asks a `question` against a completed `job_id`'s transcript via the RAG chain. |
 
 ---
 
 ## 🗺️ Roadmap
 
-- [ ] Persist jobs to a database (currently in-memory, single-process)
-- [ ] Export summaries/action items to PDF (`reportlab`/`fpdf2` are already wired in as dependencies)
-- [ ] Support additional languages beyond English/Hinglish
+- [ ] Persist jobs and sessions to a database (currently in-memory, single-process)
+- [ ] Export summaries and action items to PDF (`reportlab` / `fpdf2` already installed)
+- [ ] Support additional languages beyond English and Hinglish
 - [ ] Speaker diarization
 
 ---
 
 ## 📄 License
 
-No license specified yet — add one (e.g. MIT) if you plan to accept external contributions.
+No license specified yet — add one (e.g. `MIT`) if you plan to accept external contributions.
