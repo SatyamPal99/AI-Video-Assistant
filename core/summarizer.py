@@ -1,13 +1,8 @@
-from langchain_mistralai import ChatMistralAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
-
-import os 
-
-def get_llm():
-    return ChatMistralAI(model = "mistral-small-latest", mistral_api_key = os.getenv("MISTRAL_API_KEY"),temperature=0.3)
+from core.llm_utils import get_llm, invoke_llm
 
 
 def split_transcript(transcript: str) -> list:
@@ -32,7 +27,7 @@ def summarize(transcript : str) -> str:
 
     chunks = split_transcript(transcript)
 
-    chunk_summaries = [map_chain.invoke({"text" : chunk}) for chunk in chunks]
+    chunk_summaries = [invoke_llm(map_chain, {"text": chunk}) for chunk in chunks]
 
     combined = "\n\n".join(chunk_summaries)
 
@@ -51,7 +46,7 @@ def summarize(transcript : str) -> str:
         RunnablePassthrough() | RunnableLambda(lambda x:{"text":x}) | combined_prompt | llm | StrOutputParser()
     )
 
-    return combined_chain.invoke(combined)
+    return invoke_llm(combined_chain, combined)
 
 def generate_title(transcipt : str) -> str:
     llm = get_llm()
@@ -72,7 +67,4 @@ def generate_title(transcipt : str) -> str:
         |StrOutputParser()
     )
 
-    return title_chain.invoke(transcipt[:2000])
-
-
-
+    return invoke_llm(title_chain, transcipt[:2000])

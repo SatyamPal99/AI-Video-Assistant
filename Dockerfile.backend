@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+#
+# Build this from your PROJECT ROOT (where app.py, core/, utils/, and
+# requirement.txt already live):
+#   docker compose up --build
+
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# ffmpeg is required by yt-dlp (audio extraction) and Whisper (chunking)
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+# CPU-only PyTorch, installed first and separately. The default PyPI torch
+# wheel bundles full CUDA/GPU support — multiple extra GB of NVIDIA
+# libraries this container can never use, since it has no GPU. This is
+# what made the previous build download a 554MB torch wheel plus separate
+# cuda_toolkit/nvidia_cudnn packages on top of it. The CPU wheel is a
+# fraction of that size.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+
+# Note: your project uses "requirement.txt" (singular) — adjust this line
+# if you ever rename it to the more common "requirements.txt".
+COPY requirement.txt .
+# gunicorn is added explicitly here rather than relying on it being listed
+# in requirement.txt — this is what was actually missing before.
+# The --mount=type=cache line persists pip's download cache across builds,
+# so future rebuilds (after this one) won't have to re-download everything
+# from scratch just because one file changed.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir -r requirement.txt gunicorn>=22.0
+
+COPY core/ ./core/
+COPY utils/ ./utils/
+COPY app.py .
+
+RUN mkdir -p uploads vector_db downloads
+
+EXPOSE 5000
+
+# --workers 1 is not optional: the job store in app.py is an in-memory
+# dict. Multiple worker processes would each have their own copy, so a
+# status-poll request could land on a worker that never saw the job.
+CMD ["gunicorn", "app:app", "--workers", "1", "--threads", "4", "--timeout", "600", "--bind", "0.0.0.0:5000"]

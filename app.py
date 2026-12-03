@@ -14,10 +14,11 @@ processes or persistence across restarts, swap `jobs` for Redis or a DB.
 
 import os
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
 
@@ -30,13 +31,25 @@ from core.rag_engine import build_rag_chain, ask_question
 load_dotenv()
 
 app = Flask(__name__)
-CORS(app)  # allow the Vite dev server (different port) to call this API
+
+# Open CORS by default (fine for local dev). Once deployed, set CORS_ORIGIN
+# to your Vercel URL (e.g. https://your-app.vercel.app) to restrict it.
+_cors_origin = os.environ.get("CORS_ORIGIN")
+CORS(app, origins=[_cors_origin] if _cors_origin else "*")
 
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 # job_id -> {status, stage, result, rag_chain, error, ...}
 jobs: dict[str, dict] = {}
+
+# Seconds to wait between consecutive LLM calls in the pipeline below.
+# generate_title/summarize/extract_* fire back-to-back with no pause,
+# which can burst past a free/trial API tier's rate limit (seen as a
+# 429 "rate_limited" error from the LLM provider). Tune this down once
+# you know your actual plan's requests-per-second/minute limit — check
+# your provider's dashboard (e.g. aistudio.google.com) for the real number.
+LLM_CALL_DELAY_SECONDS = 3
 
 
 def run_pipeline_job(job_id: str, source: str, language: str) -> None:
@@ -54,18 +67,23 @@ def run_pipeline_job(job_id: str, source: str, language: str) -> None:
 
         job["stage"] = "Naming the session"
         title = generate_title(transcript)
+        time.sleep(LLM_CALL_DELAY_SECONDS)
 
         job["stage"] = "Summarizing"
         summary = summarize(transcript)
+        time.sleep(LLM_CALL_DELAY_SECONDS)
 
         job["stage"] = "Pulling out action items"
         action_items = extract_action_items(transcript)
+        time.sleep(LLM_CALL_DELAY_SECONDS)
 
         job["stage"] = "Pulling out key decisions"
         decisions = extract_key_decisions(transcript)
+        time.sleep(LLM_CALL_DELAY_SECONDS)
 
         job["stage"] = "Pulling out open questions"
         questions = extract_questions(transcript)
+        time.sleep(LLM_CALL_DELAY_SECONDS)
 
         job["stage"] = "Indexing transcript for chat"
         rag_chain = build_rag_chain(transcript)
@@ -161,21 +179,14 @@ def upload_file():
     return jsonify({"path": path})
 
 
-# ── Serve the built React app ───────────────────────────────────────────
-# Lets one process (and, for self-hosting, one Cloudflare Tunnel) cover
-# both the site and the API — no separate frontend host, no CORS to worry
-# about. Run `npm run build` in frontend/ first; this serves frontend/dist.
-FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "frontend", "dist")
-
-
-@app.route("/", defaults={"path": ""})
-@app.route("/<path:path>")
-def serve_frontend(path):
-    full_path = os.path.join(FRONTEND_DIST, path)
-    if path and os.path.isfile(full_path):
-        return send_from_directory(FRONTEND_DIST, path)
-    return send_from_directory(FRONTEND_DIST, "index.html")
-
-
 if __name__ == "__main__":
-    app.run(debug=True, use_reloader=False, port=5000)
+    # Local dev only — in production, gunicorn imports `app` directly and
+    # this block never runs (see Procfile / render start command).
+    # use_reloader=False matters here: this app runs long background jobs
+    # (transcription, vector store building) that write files to disk mid-job.
+    # The debug reloader watches the whole project folder and treats those
+    # writes as "code changed", restarting the process and wiping the
+    # in-memory jobs dict before the job can finish. Keep debug=True for
+    # tracebacks, just without the auto-restart.
+    port = int(os.environ.get("PORT", 5000))
+    app.run(debug=True, use_reloader=False, port=port)

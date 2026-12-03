@@ -1,3 +1,13 @@
+---
+title: AI Video Assistant
+emoji: 🎙️
+colorFrom: green
+colorTo: slate
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # 🎥 AI Video Assistant
 
 Turn any YouTube video, meeting recording, or local audio/video file into a **searchable, chat-ready knowledge base** — automatically transcribed, summarized, and broken down into action items, key decisions, and open questions.
@@ -13,7 +23,7 @@ Give it a link or a file. Get back a title, a summary, action items, decisions, 
 - **Multilingual transcription**
   - **English** — transcribed locally with **OpenAI Whisper** (no API cost, runs offline).
   - **Hinglish** — routed to the **Sarvam AI** speech-to-text-translate API, which transcribes and translates code-mixed Hindi-English speech into English.
-- **LLM-powered analysis** (via **LangChain** + **Mistral AI**)
+- **LLM-powered analysis** (via **LangChain** + **Google Gemini**)
   - Auto-generated meeting/video title
   - Map-reduce summarization for long transcripts
   - Structured extraction of **action items** (task, owner, deadline), **key decisions**, and **open questions**
@@ -62,7 +72,7 @@ Every interface (CLI, Streamlit, Flask API) wraps the **same core pipeline** (`u
 |---|---|
 | Audio/video acquisition | `yt-dlp`, `pydub`, `ffmpeg-python` |
 | Speech-to-text | `openai-whisper` (local, English), Sarvam AI API (Hinglish) |
-| LLM orchestration | `LangChain`, `langchain-mistralai` (Mistral `mistral-small-latest`) |
+| LLM orchestration | `LangChain`, `langchain-google-genai` (Gemini `gemini-3.5-flash-lite`) |
 | RAG / vector search | `ChromaDB`, `sentence-transformers` (`all-MiniLM-L6-v2`), `langchain-huggingface` |
 | Backend API | `Flask`, `Flask-CORS` |
 | Frontend | `React 18`, `Vite` |
@@ -104,7 +114,7 @@ AI-Video-Assistant/
 - Python ≥ 3.10
 - Node.js ≥ 18 (only if you want the React frontend)
 - [FFmpeg](https://ffmpeg.org/download.html) installed and on your `PATH`
-- A [Mistral AI](https://mistral.ai) API key (required)
+- A [Google AI Studio](https://aistudio.google.com/apikey) Gemini API key (required)
 - A [Sarvam AI](https://www.sarvam.ai) API key (optional — only needed for Hinglish transcription)
 
 ### 1. Clone and install
@@ -120,7 +130,8 @@ pip install -r requirement.txt
 Create a `.env` file in the project root:
 
 ```env
-MISTRAL_API_KEY=your_mistral_api_key
+GOOGLE_API_KEY=your_google_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite       # optional, defaults to "gemini-3.5-flash-lite"
 SARVAM_API_KEY=your_sarvam_api_key        # optional, only for Hinglish
 WHISPER_MODEL=small                       # optional, defaults to "small"
 SARVAM_STT_MODEL=saaras:v2.5              # optional

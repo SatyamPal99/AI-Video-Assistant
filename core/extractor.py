@@ -1,15 +1,9 @@
 #Actionableitems , decision , questions 
 
-from langchain_mistralai import ChatMistralAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough, RunnableLambda
-import os 
-
-
-def get_llm():
-    return ChatMistralAI(model = "mistral-small-latest", mistral_api_key = os.getenv("MISTRAL_API_KEY"),temperature=0.2)
-
+from core.llm_utils import get_llm, invoke_llm
 
 
 def build_chain(system_prompt : str):
@@ -31,7 +25,7 @@ def extract_action_items(transcript:str)->str:
         "Format as a numbered list. If none found say 'No action items found.'"
     )
 
-    return chain.invoke(transcript)
+    return invoke_llm(chain, transcript)
 
 
 def extract_key_decisions(transcript: str) -> str:
@@ -40,7 +34,7 @@ def extract_key_decisions(transcript: str) -> str:
         "extract all key decisions made. Format as a numbered list. "
         "If none found say 'No key decisions found.'"
     )
-    return chain.invoke(transcript)
+    return invoke_llm(chain, transcript)
 
 
 def extract_questions(transcript: str) -> str:
@@ -49,4 +43,4 @@ def extract_questions(transcript: str) -> str:
         "or topics needing follow-up. Format as a numbered list. "
         "If none found say 'No open questions found.'"
     )
-    return chain.invoke(transcript)
+    return invoke_llm(chain, transcript)

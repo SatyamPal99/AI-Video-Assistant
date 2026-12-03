@@ -1,0 +1,35 @@
+# Lives on the SERVER, not built from source there — pulls images the
+# CI pipeline already built and pushed to GitHub Container Registry.
+#   docker compose -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# Replace YOUR_GITHUB_USERNAME below before first deploy.
+services:
+  backend:
+    image: ghcr.io/YOUR_GITHUB_USERNAME/ai-video-backend:latest
+    container_name: ai-video-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - backend_uploads:/app/uploads
+      - vector_data:/app/vector_db
+      - downloads_data:/app/downloads
+      - model_cache:/root/.cache
+    expose:
+      - "5000"
+
+  frontend:
+    image: ghcr.io/YOUR_GITHUB_USERNAME/ai-video-frontend:latest
+    container_name: ai-video-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  backend_uploads:
+  vector_data:
+  downloads_data:
+  model_cache:

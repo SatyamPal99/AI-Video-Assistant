@@ -1,0 +1,21 @@
+# Never bake secrets into an image layer — passed in at runtime instead
+# (see docker-compose's env_file)
+.env
+
+.venv/
+__pycache__/
+*.pyc
+.git/
+
+# Regenerated per-run, not needed in the image itself
+downloads/
+downloades/
+vector_db/
+uploads/
+
+.agents/
+.claude/
+test_audio.m4a
+frontend/node_modules/
+frontend/dist/
+*.log
