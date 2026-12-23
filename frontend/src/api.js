@@ -1,4 +1,4 @@
-const BASE = "/api"
+const BASE = `${(import.meta.env.VITE_API_URL || "").replace(/\/$/, "")}/api`
 
 async function handle(res) {
   const data = await res.json().catch(() => ({}))
