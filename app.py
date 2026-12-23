@@ -13,6 +13,7 @@ processes or persistence across restarts, swap `jobs` for Redis or a DB.
 """
 
 import os
+import re
 import threading
 import time
 import uuid
@@ -33,9 +34,13 @@ load_dotenv()
 app = Flask(__name__)
 
 # Open CORS by default (fine for local dev). Once deployed, set CORS_ORIGIN
-# to your Vercel URL (e.g. https://your-app.vercel.app) to restrict it.
-_cors_origin = os.environ.get("CORS_ORIGIN")
-CORS(app, origins=[_cors_origin] if _cors_origin else "*")
+# to your Vercel URL (or comma-separated list) to restrict it; Vercel
+# per-deployment preview URLs for aivideoassistant are also permitted.
+_cors_raw = os.environ.get("CORS_ORIGIN", "")
+_cors_origins: list = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+if any(isinstance(o, str) and o.endswith(".vercel.app") for o in _cors_origins):
+    _cors_origins.append(re.compile(r"^https://aivideoassistant(?:-[a-z0-9-]+)?\.vercel\.app$"))
+CORS(app, origins=_cors_origins if _cors_origins else "*")
 
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
