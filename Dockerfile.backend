@@ -43,4 +43,4 @@ EXPOSE 5000
 # --workers 1 is not optional: the job store in app.py is an in-memory
 # dict. Multiple worker processes would each have their own copy, so a
 # status-poll request could land on a worker that never saw the job.
-CMD ["gunicorn", "app:app", "--workers", "1", "--threads", "4", "--timeout", "600", "--bind", "0.0.0.0:5000"]
+CMD ["sh", "-c", "gunicorn app:app --workers 1 --threads 4 --timeout 600 --bind 0.0.0.0:${PORT:-5000}"]

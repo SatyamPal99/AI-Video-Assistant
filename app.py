@@ -106,6 +106,12 @@ def run_pipeline_job(job_id: str, source: str, language: str) -> None:
         job["error"] = str(exc)
 
 
+@app.get("/")
+@app.get("/health")
+def health():
+    return jsonify({"status": "ok"})
+
+
 @app.post("/api/process")
 def start_process():
     data = request.get_json(force=True) or {}
