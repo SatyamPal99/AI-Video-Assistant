@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from dotenv import load_dotenv
 
@@ -111,7 +111,6 @@ def run_pipeline_job(job_id: str, source: str, language: str) -> None:
         job["error"] = str(exc)
 
 
-@app.get("/")
 @app.get("/health")
 def health():
     return jsonify({"status": "ok"})
@@ -188,6 +187,23 @@ def upload_file():
     path = os.path.join(UPLOAD_DIR, safe_name)
     file.save(path)
     return jsonify({"path": path})
+
+
+# ── Serve the built React SPA (single-host Render deploy) ────────────────
+FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "frontend", "dist")
+
+
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def serve_frontend(path):
+    if path.startswith("api/"):
+        return jsonify({"error": "Not found"}), 404
+    full_path = os.path.join(FRONTEND_DIST, path)
+    if path and os.path.isfile(full_path):
+        return send_from_directory(FRONTEND_DIST, path)
+    if os.path.isfile(os.path.join(FRONTEND_DIST, "index.html")):
+        return send_from_directory(FRONTEND_DIST, "index.html")
+    return jsonify({"status": "ok"})
 
 
 if __name__ == "__main__":
