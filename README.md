@@ -85,7 +85,7 @@ flowchart TD
 | **Local OpenAI Whisper crashes (`OOM > 512 MB`)** | Render Free provides **512 MB RAM** and **0.1 vCPU**. Loading PyTorch + Whisper (`base` = `139 MB` weights) alongside Flask, Gunicorn, LangChain, and ChromaDB exceeds 512 MB and restarts the container. | - **Already handled automatically:** `STT_PROVIDER=auto` routes both English and Hinglish to **Sarvam AI** whenever `SARVAM_API_KEY` is set.<br/>- **If you want local Whisper in the cloud:** Upgrade to at least **2 GB RAM** (e.g., Render Standard `$25/mo` or AWS EC2 `t3.small`/`t3.medium`) and set `STT_PROVIDER=whisper`. |
 | **Local `all-MiniLM-L6-v2` embeddings risk OOM** | Loading `sentence-transformers` + PyTorch on top of ChromaDB pushes memory near/over 512 MB. | - **Already handled automatically:** `EMBEDDING_PROVIDER=auto` uses **Gemini `models/gemini-embedding-001`** when `GOOGLE_API_KEY` is set.<br/>- For offline local embeddings, set `EMBEDDING_PROVIDER=huggingface`. |
 | **~50s cold starts & lost jobs on restart** | Render Free sleeps after inactivity and the app stores active jobs in an in-memory `jobs` dict (`--workers 1`). | - Wait ~50s on the first page load after idle sleep.<br/>- For always-on production, move to a paid Render instance or AWS EC2 (`docker-compose.yml`), and replace the in-memory `jobs` dict with Redis + persistent storage. |
-| **No auto-deploy on Render (Public Git)** | The Render service pulls `SatyamPal99/ai_video_assistant` via Public Git Repository rather than OAuth. | - After pushing to `main`, click **Manual Deploy → Deploy latest commit** on Render (or connect GitHub OAuth in Render to enable auto-deploys). |
+| **No auto-deploy on Render (Public Git)** | The Render service pulls `SatyamPal99/AI-Video-Assistant` via Public Git Repository rather than OAuth. | - After pushing to `main`, click **Manual Deploy → Deploy latest commit** on Render (or connect GitHub OAuth in Render to enable auto-deploys). |
 
 ---
 
@@ -107,7 +107,7 @@ flowchart TD
 ## 📁 Project Structure
 
 ```text
-ai_video_assistant/
+AI-Video-Assistant/
 ├── .streamlit/
 │   └── config.toml            # Dark theme config for Streamlit
 ├── core/
@@ -177,8 +177,8 @@ CORS_ORIGIN=                              # Comma-separated origins (needed only
 
 ### Option 1: Docker Compose *(Recommended)*
 ```bash
-git clone https://github.com/SatyamPal99/ai_video_assistant.git
-cd ai_video_assistant
+git clone https://github.com/SatyamPal99/AI-Video-Assistant.git
+cd AI-Video-Assistant
 docker compose up --build
 ```
 Open **[http://localhost](http://localhost)** (Nginx serves the React UI and proxies `/api/*` to the Flask backend on port `5000`).
