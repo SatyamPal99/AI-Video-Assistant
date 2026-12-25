@@ -3,6 +3,7 @@
 Turn any meeting recording, video, or audio file into a **searchable, chat-ready knowledge base** — automatically transcribed, summarized, and broken down into **action items**, **key decisions**, and **open questions**, with a **RAG-powered Q&A chat** strictly grounded in the transcript.
 
 > **Live Demo (Render Single-Service Docker Deploy):** [https://ai-video-assistant-mqf9.onrender.com/](https://ai-video-assistant-mqf9.onrender.com/)  
+> **API Docs (Swagger UI):** [https://ai-video-assistant-mqf9.onrender.com/docs](https://ai-video-assistant-mqf9.onrender.com/docs)  
 > **Health Check:** [https://ai-video-assistant-mqf9.onrender.com/health](https://ai-video-assistant-mqf9.onrender.com/health)  
 > *Note: Hosted on Render's Free tier — the first request after inactivity may take ~50s to wake up. On Render, use the **Local file** tab (see [Live Deployment Status](#-live-deployment-status-render-free-tier) below).*
 
@@ -46,7 +47,7 @@ flowchart TD
     Transcript --> VS["core/vector_store.py (EMBEDDING_PROVIDER=auto)\nGemini models/gemini-embedding-001\n→ ChromaDB (isolated collection per job)"]
 
     VS --> RAG["core/rag_engine.py\nTop-k=4 Similarity Retrieval + Gemini\nPOST /api/chat"]
-    Sum --> UI["React Dashboard & Chat UI\nPolls GET /api/status/<job_id>"]
+    Sum --> UI["React Dashboard & Chat UI\nPolls GET /api/status/{job_id}"]
     Ext --> UI
     RAG --> UI
 ```
@@ -199,9 +200,9 @@ Opens at **[http://localhost:8501](http://localhost:8501)**. *(If YouTube downlo
 
 ### Option 4: FastAPI + React Dev Servers
 ```bash
-# Terminal 1 — backend (http://localhost:5000)
+# Terminal 1 — backend (http://localhost:5000, docs at /docs)
 pip install -r requirement.txt
-python app.py
+uvicorn app:app --host 0.0.0.0 --port 5000
 
 # Terminal 2 — frontend (http://localhost:5173)
 cd frontend
@@ -221,9 +222,10 @@ python main.py
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Health check endpoint; returns `200 {"status": "ok"}`. |
+| `GET` | `/docs` | Interactive FastAPI Swagger UI (plus `/redoc` and `/openapi.json`). |
 | `POST` | `/api/upload` | Uploads a local audio/video file (`multipart/form-data`) and returns `{"path": "..."}`. |
 | `POST` | `/api/process` | Starts an async pipeline job for `source` (file path or URL) and `language` (`english`/`hinglish`). Returns `{"job_id", "status": "queued"}`. |
-| `GET` | `/api/status/<job_id>` | Polls job `status` (`queued` / `processing` / `done` / `error`) and live `stage`; returns `result` when `done`. |
+| `GET` | `/api/status/{job_id}` | Polls job `status` (`queued` / `processing` / `done` / `error`) and live `stage`; returns `result` when `done`. |
 | `POST` | `/api/chat` | Asks a `question` against a completed `job_id`'s isolated RAG chain. |
 
 ---
