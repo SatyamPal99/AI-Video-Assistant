@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Single-service build (React/Vite UI + Flask/Gunicorn API on one origin):
+# Single-service build (React/Vite UI + FastAPI/Uvicorn API on one origin):
 #   docker build -f Dockerfile.backend -t ai-video-assistant .
 
 # ── Stage 1: Build the React/Vite frontend ───────────────────────────────────
@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Project uses "requirement.txt" (singular).
 COPY requirement.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-cache-dir -r requirement.txt gunicorn>=22.0
+    pip install --no-cache-dir -r requirement.txt
 
 COPY core/ ./core/
 COPY utils/ ./utils/
@@ -41,4 +41,4 @@ RUN mkdir -p uploads vector_db downloads
 EXPOSE 5000
 
 # --workers 1 is required because jobs are stored in an in-memory dict in app.py.
-CMD ["sh", "-c", "gunicorn app:app --workers 1 --threads 4 --timeout 600 --bind 0.0.0.0:${PORT:-5000}"]
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-5000} --workers 1 --timeout-keep-alive 120"]

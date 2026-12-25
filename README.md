@@ -23,7 +23,7 @@ Turn any meeting recording, video, or audio file into a **searchable, chat-ready
   - Embeds 500-char chunks (50 overlap) into **ChromaDB** using **per-session isolated collections** (preventing context mixing or dimension collisions across sessions).
   - Auto-selects **Gemini `models/gemini-embedding-001`** when `GOOGLE_API_KEY` is configured (low RAM) or local **`all-MiniLM-L6-v2`** (`EMBEDDING_PROVIDER=huggingface`).
   - Retrieves top `k=4` chunks and answers strictly from transcript context.
-- **Multiple Ways to Run** — Single-service Docker (React + Flask on one origin), multi-container Docker Compose (Nginx + Gunicorn), Streamlit dashboard (with live progress logs and `.md`/`.txt` downloads), and CLI.
+- **Multiple Ways to Run** — Single-service Docker (React + FastAPI on one origin), multi-container Docker Compose (Nginx + Uvicorn), Streamlit dashboard (with live progress logs and `.md`/`.txt` downloads), and CLI.
 
 ---
 
@@ -31,13 +31,13 @@ Turn any meeting recording, video, or audio file into a **searchable, chat-ready
 
 ### Live Deployed Pipeline (Render Free — Single Docker Container)
 
-Both the React/Vite SPA and the Flask/Gunicorn API run in **one container** built via the multi-stage [Dockerfile.backend](Dockerfile.backend) (`node:20-slim` → `python:3.12-slim`):
+Both the React/Vite SPA and the FastAPI/Uvicorn API run in **one container** built via the multi-stage [Dockerfile.backend](Dockerfile.backend) (`node:20-slim` → `python:3.12-slim`):
 
 ```mermaid
 flowchart TD
-    User["Browser (User)"] -->|"HTTPS (same origin)"| Flask["Flask + Gunicorn (PORT)\nServes frontend/dist at / and /api/*"]
-    Flask -->|"POST /api/upload"| Upload["Local File Saved to uploads/"]
-    Flask -->|"POST /api/process\n(background thread)"| AP["utils/audio_processor.py\nFFmpeg / pydub → 16 kHz mono WAV → 10-min chunks"]
+    User["Browser (User)"] -->|"HTTPS (same origin)"| API["FastAPI + Uvicorn (PORT)\nServes frontend/dist at /, /api/*, /docs"]
+    API -->|"POST /api/upload"| Upload["Local File Saved to uploads/"]
+    API -->|"POST /api/process\n(background thread)"| AP["utils/audio_processor.py\nFFmpeg / pydub → 16 kHz mono WAV → 10-min chunks"]
     AP --> STT["core/transcriber.py (STT_PROVIDER=auto)\nSarvam AI API (saaras:v2.5, 25s slices)\nHandles both English & Hinglish"]
     STT --> Transcript["Full English Transcript"]
 
@@ -68,7 +68,7 @@ flowchart TD
 ## 🌐 Live Deployment Status (Render Free Tier)
 
 ### ✅ What Is Working Live
-- Single-origin React + Vite UI and Flask API at [https://ai-video-assistant-mqf9.onrender.com/](https://ai-video-assistant-mqf9.onrender.com/) (zero CORS issues, no separate frontend host needed).
+- Single-origin React + Vite UI and FastAPI backend at [https://ai-video-assistant-mqf9.onrender.com/](https://ai-video-assistant-mqf9.onrender.com/) (plus interactive Swagger docs at [`/docs`](https://ai-video-assistant-mqf9.onrender.com/docs); zero CORS issues, no separate frontend host needed).
 - Health check endpoint [`GET /health`](https://ai-video-assistant-mqf9.onrender.com/health) returning `200 {"status": "ok"}`.
 - **Local file upload** (`POST /api/upload`), WAV conversion, and 10-minute chunking via FFmpeg.
 - **English and Hinglish transcription** via **Sarvam AI** (`saaras:v2.5`) inside the 512 MB RAM budget.
@@ -82,7 +82,7 @@ flowchart TD
 | Issue | Why It Happens on Render Free | What To Do Instead |
 |---|---|---|
 | **YouTube URL downloads fail (`HTTP 429` / `403`, *"Failed to extract any player response"*)** | 1) YouTube heavily rate-limits/blocks unauthenticated `yt-dlp` requests from shared cloud/datacenter IPs like Render.<br/>2) Stage 2 (`python:3.12-slim`) of `Dockerfile.backend` has no JS runtime (`deno` / `nodejs`) required by newer `yt-dlp` versions to solve YouTube JS challenges (`node:20-slim` is only in Stage 1 for building React).<br/>3) `utils/audio_processor.py` requests hardcoded `"format": "140"`, which fails if that format isn't exposed. | - **Quick fix (works now):** Download the audio/video and use the **Local file** tab on Render.<br/>- **For YouTube URLs directly:** Run the app **locally** (Docker Compose / Streamlit / CLI) from a residential IP.<br/>- **To harden cloud YouTube support:** Install `deno` in Stage 2 of `Dockerfile.backend`, switch `yt-dlp` to `"bestaudio/best"` with `os.path.splitext(...)`, and configure YouTube cookies or a proxy if Render's IP remains rate-limited. |
-| **Local OpenAI Whisper crashes (`OOM > 512 MB`)** | Render Free provides **512 MB RAM** and **0.1 vCPU**. Loading PyTorch + Whisper (`base` = `139 MB` weights) alongside Flask, Gunicorn, LangChain, and ChromaDB exceeds 512 MB and restarts the container. | - **Already handled automatically:** `STT_PROVIDER=auto` routes both English and Hinglish to **Sarvam AI** whenever `SARVAM_API_KEY` is set.<br/>- **If you want local Whisper in the cloud:** Upgrade to at least **2 GB RAM** (e.g., Render Standard `$25/mo` or AWS EC2 `t3.small`/`t3.medium`) and set `STT_PROVIDER=whisper`. |
+| **Local OpenAI Whisper crashes (`OOM > 512 MB`)** | Render Free provides **512 MB RAM** and **0.1 vCPU**. Loading PyTorch + Whisper (`base` = `139 MB` weights) alongside FastAPI, Uvicorn, LangChain, and ChromaDB exceeds 512 MB and restarts the container. | - **Already handled automatically:** `STT_PROVIDER=auto` routes both English and Hinglish to **Sarvam AI** whenever `SARVAM_API_KEY` is set.<br/>- **If you want local Whisper in the cloud:** Upgrade to at least **2 GB RAM** (e.g., Render Standard `$25/mo` or AWS EC2 `t3.small`/`t3.medium`) and set `STT_PROVIDER=whisper`. |
 | **Local `all-MiniLM-L6-v2` embeddings risk OOM** | Loading `sentence-transformers` + PyTorch on top of ChromaDB pushes memory near/over 512 MB. | - **Already handled automatically:** `EMBEDDING_PROVIDER=auto` uses **Gemini `models/gemini-embedding-001`** when `GOOGLE_API_KEY` is set.<br/>- For offline local embeddings, set `EMBEDDING_PROVIDER=huggingface`. |
 | **~50s cold starts & lost jobs on restart** | Render Free sleeps after inactivity and the app stores active jobs in an in-memory `jobs` dict (`--workers 1`). | - Wait ~50s on the first page load after idle sleep.<br/>- For always-on production, move to a paid Render instance or AWS EC2 (`docker-compose.yml`), and replace the in-memory `jobs` dict with Redis + persistent storage. |
 | **No auto-deploy on Render (Public Git)** | The Render service pulls `SatyamPal99/AI-Video-Assistant` via Public Git Repository rather than OAuth. | - After pushing to `main`, click **Manual Deploy → Deploy latest commit** on Render (or connect GitHub OAuth in Render to enable auto-deploys). |
@@ -97,7 +97,7 @@ flowchart TD
 | Speech-to-Text | **Sarvam AI** (`saaras:v2.5`, cloud), **OpenAI Whisper** (local fallback) |
 | LLM & Orchestration | **LangChain (LCEL)**, `langchain-google-genai` (**Gemini `gemini-3.5-flash-lite`**) |
 | RAG & Vector Store | **ChromaDB**, **Gemini `models/gemini-embedding-001`** (default) / `all-MiniLM-L6-v2` |
-| Backend API | **Flask**, `Flask-CORS`, **Gunicorn** (`--workers 1 --threads 4 --timeout 600`) |
+| Backend API | **FastAPI**, **Uvicorn** (`--workers 1 --timeout-keep-alive 120`), `python-multipart` |
 | Frontend SPA | **React 18**, **Vite 5**, **Nginx** (multi-container Docker) |
 | Alternate UI | **Streamlit** (dark theme, live stdout progress bar, `.md`/`.txt` export) |
 | Deployment | **Docker** (multi-stage single-service `Dockerfile.backend` + `docker-compose.yml`), **Render** |
@@ -126,11 +126,11 @@ AI-Video-Assistant/
 │       ├── App.jsx            # State machine + 1.5s status polling
 │       ├── api.js             # API client (supports VITE_API_URL or same-origin /api)
 │       └── components/        # SourceForm, Dashboard, ChatPanel, Waveform
-├── app.py                     # Flask REST API + /health + SPA static serving
+├── app.py                     # FastAPI REST API + /health + /docs + SPA serving
 ├── app_streamlit.py           # Streamlit UI
 ├── main.py                    # CLI entry point
 ├── Dockerfile.backend         # Multi-stage single-service build (Node + Python/FFmpeg)
-├── docker-compose.yml         # Local multi-container setup (Nginx + Flask)
+├── docker-compose.yml         # Local multi-container setup (Nginx + FastAPI)
 ├── docker-compose.prod.yml    # Server compose template for prebuilt GHCR images
 ├── requirement.txt            # Clean minimum-bounded Python dependencies
 └── test.py                    # Manual pipeline smoke script
@@ -181,7 +181,7 @@ git clone https://github.com/SatyamPal99/AI-Video-Assistant.git
 cd AI-Video-Assistant
 docker compose up --build
 ```
-Open **[http://localhost](http://localhost)** (Nginx serves the React UI and proxies `/api/*` to the Flask backend on port `5000`).
+Open **[http://localhost](http://localhost)** (Nginx serves the React UI and proxies `/api/*` to the FastAPI backend on port `5000`).
 
 ### Option 2: Single-Container Docker Build *(Matches Render)*
 ```bash
@@ -197,7 +197,7 @@ streamlit run app_streamlit.py
 ```
 Opens at **[http://localhost:8501](http://localhost:8501)**. *(If YouTube downloads hit HTTP 403 locally, run `pip install -U yt-dlp`.)*
 
-### Option 4: Flask API + React Dev Servers
+### Option 4: FastAPI + React Dev Servers
 ```bash
 # Terminal 1 — backend (http://localhost:5000)
 pip install -r requirement.txt

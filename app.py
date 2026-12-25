@@ -1,27 +1,31 @@
 """
-Flask API for the AI Video Assistant.
+FastAPI backend for the AI Video Assistant.
 
 Wraps the existing pipeline (utils.audio_processor, core.transcriber,
-core.summarizer, core.extractor, core.rag_engine) behind a small REST API
-that a React frontend can talk to.
+core.summarizer, core.extractor, core.rag_engine) behind a REST API that
+also serves the built React/Vite SPA from frontend/dist on one origin.
 
 Processing runs in a background thread per request so the client can poll
-/api/status/<job_id> and show live progress instead of blocking on one
-long HTTP call. This is deliberately an in-memory job store (a plain dict) —
-perfect for local/single-user use. If you ever need multiple worker
-processes or persistence across restarts, swap `jobs` for Redis or a DB.
+/api/status/{job_id} and show live progress instead of blocking on one
+long HTTP call. Jobs are stored in an in-memory dict (requiring --workers 1).
+If you ever need multiple worker processes or persistence across restarts,
+swap `jobs` for Redis or a database.
 """
 
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from typing import Optional
 
-from flask import Flask, request, jsonify, send_from_directory
-from flask_cors import CORS
 from dotenv import load_dotenv
+from fastapi import FastAPI, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
 
 from utils.audio_processor import process_input
 from core.transcriber import transcribe_all
@@ -31,16 +35,24 @@ from core.rag_engine import build_rag_chain, ask_question
 
 load_dotenv()
 
-app = Flask(__name__)
+app = FastAPI(title="AI Video Assistant API")
 
-# Open CORS by default (fine for local dev). Once deployed, set CORS_ORIGIN
-# to your Vercel URL (or comma-separated list) to restrict it; Vercel
-# per-deployment preview URLs for aivideoassistant are also permitted.
+# Open CORS by default (fine for local dev / single-origin Render deploy).
+# If split across origins, set CORS_ORIGIN to your frontend URL (or a
+# comma-separated list); Vercel preview URLs for aivideoassistant are also allowed.
 _cors_raw = os.environ.get("CORS_ORIGIN", "")
-_cors_origins: list = [o.strip() for o in _cors_raw.split(",") if o.strip()]
-if any(isinstance(o, str) and o.endswith(".vercel.app") for o in _cors_origins):
-    _cors_origins.append(re.compile(r"^https://aivideoassistant(?:-[a-z0-9-]+)?\.vercel\.app$"))
-CORS(app, origins=_cors_origins if _cors_origins else "*")
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+_has_vercel = any(o.endswith(".vercel.app") for o in _cors_origins)
+_cors_regex = r"^https://aivideoassistant(?:-[a-z0-9-]+)?\.vercel\.app$" if _has_vercel else None
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins if _cors_origins else ["*"],
+    allow_origin_regex=_cors_regex,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -48,13 +60,19 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 # job_id -> {status, stage, result, rag_chain, error, ...}
 jobs: dict[str, dict] = {}
 
-# Seconds to wait between consecutive LLM calls in the pipeline below.
-# generate_title/summarize/extract_* fire back-to-back with no pause,
-# which can burst past a free/trial API tier's rate limit (seen as a
-# 429 "rate_limited" error from the LLM provider). Tune this down once
-# you know your actual plan's requests-per-second/minute limit — check
-# your provider's dashboard (e.g. aistudio.google.com) for the real number.
+# Seconds to wait between consecutive LLM calls in the pipeline below
+# to avoid bursting past free/trial API tier rate limits.
 LLM_CALL_DELAY_SECONDS = 3
+
+
+class ProcessRequest(BaseModel):
+    source: str = ""
+    language: str = "english"
+
+
+class ChatRequest(BaseModel):
+    job_id: Optional[str] = None
+    question: str = ""
 
 
 def run_pipeline_job(job_id: str, source: str, language: str) -> None:
@@ -113,17 +131,16 @@ def run_pipeline_job(job_id: str, source: str, language: str) -> None:
 
 @app.get("/health")
 def health():
-    return jsonify({"status": "ok"})
+    return {"status": "ok"}
 
 
 @app.post("/api/process")
-def start_process():
-    data = request.get_json(force=True) or {}
-    source = (data.get("source") or "").strip()
-    language = (data.get("language") or "english").strip().lower()
+def start_process(body: ProcessRequest):
+    source = (body.source or "").strip()
+    language = (body.language or "english").strip().lower()
 
     if not source:
-        return jsonify({"error": "source is required"}), 400
+        return JSONResponse(status_code=400, content={"error": "source is required"})
 
     job_id = str(uuid.uuid4())
     jobs[job_id] = {
@@ -140,80 +157,80 @@ def start_process():
     )
     thread.start()
 
-    return jsonify({"job_id": job_id, "status": "queued"})
+    return {"job_id": job_id, "status": "queued"}
 
 
-@app.get("/api/status/<job_id>")
-def get_status(job_id):
+@app.get("/api/status/{job_id}")
+def get_status(job_id: str):
     job = jobs.get(job_id)
     if not job:
-        return jsonify({"error": "job not found"}), 404
+        return JSONResponse(status_code=404, content={"error": "job not found"})
 
     payload = {"job_id": job_id, "status": job["status"], "stage": job.get("stage")}
     if job["status"] == "done":
         payload["result"] = job["result"]
     if job["status"] == "error":
         payload["error"] = job.get("error")
-    return jsonify(payload)
+    return payload
 
 
 @app.post("/api/chat")
-def chat():
-    data = request.get_json(force=True) or {}
-    job_id = data.get("job_id")
-    question = (data.get("question") or "").strip()
+def chat(body: ChatRequest):
+    question = (body.question or "").strip()
+    job = jobs.get(body.job_id) if body.job_id else None
 
-    job = jobs.get(job_id)
     if not job or job.get("status") != "done":
-        return jsonify({"error": "This session isn't ready yet."}), 400
+        return JSONResponse(status_code=400, content={"error": "This session isn't ready yet."})
     if not question:
-        return jsonify({"error": "question is required"}), 400
+        return JSONResponse(status_code=400, content={"error": "question is required"})
 
     answer = ask_question(job["rag_chain"], question)
-    return jsonify({"answer": answer})
+    return {"answer": answer}
 
 
 @app.post("/api/upload")
-def upload_file():
+def upload_file(file: Optional[UploadFile] = File(default=None)):
     """Accepts a local audio/video file upload and returns a filesystem path
     that can then be passed as `source` to /api/process."""
-    if "file" not in request.files:
-        return jsonify({"error": "no file provided"}), 400
-    file = request.files["file"]
-    if file.filename == "":
-        return jsonify({"error": "empty filename"}), 400
+    if file is None:
+        return JSONResponse(status_code=400, content={"error": "no file provided"})
+    if not file.filename:
+        return JSONResponse(status_code=400, content={"error": "empty filename"})
 
-    safe_name = f"{uuid.uuid4().hex}_{file.filename}"
+    clean_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(file.filename))
+    safe_name = f"{uuid.uuid4().hex}_{clean_name}"
     path = os.path.join(UPLOAD_DIR, safe_name)
-    file.save(path)
-    return jsonify({"path": path})
+
+    with open(path, "wb") as out:
+        shutil.copyfileobj(file.file, out)
+
+    return {"path": path}
 
 
 # ── Serve the built React SPA (single-host Render deploy) ────────────────
-FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "frontend", "dist")
+FRONTEND_DIST = os.path.realpath(os.path.join(os.path.dirname(__file__), "frontend", "dist"))
 
 
-@app.route("/", defaults={"path": ""})
-@app.route("/<path:path>")
-def serve_frontend(path):
-    if path.startswith("api/"):
-        return jsonify({"error": "Not found"}), 404
-    full_path = os.path.join(FRONTEND_DIST, path)
-    if path and os.path.isfile(full_path):
-        return send_from_directory(FRONTEND_DIST, path)
-    if os.path.isfile(os.path.join(FRONTEND_DIST, "index.html")):
-        return send_from_directory(FRONTEND_DIST, "index.html")
-    return jsonify({"status": "ok"})
+@app.get("/")
+@app.get("/{full_path:path}")
+def serve_frontend(full_path: str = ""):
+    if full_path.startswith("api/"):
+        return JSONResponse(status_code=404, content={"error": "Not found"})
+
+    if full_path:
+        candidate = os.path.realpath(os.path.join(FRONTEND_DIST, full_path))
+        if os.path.commonpath([FRONTEND_DIST, candidate]) == FRONTEND_DIST and os.path.isfile(candidate):
+            return FileResponse(candidate)
+
+    index_path = os.path.join(FRONTEND_DIST, "index.html")
+    if os.path.isfile(index_path):
+        return FileResponse(index_path)
+
+    return {"status": "ok"}
 
 
 if __name__ == "__main__":
-    # Local dev only — in production, gunicorn imports `app` directly and
-    # this block never runs (see Procfile / render start command).
-    # use_reloader=False matters here: this app runs long background jobs
-    # (transcription, vector store building) that write files to disk mid-job.
-    # The debug reloader watches the whole project folder and treats those
-    # writes as "code changed", restarting the process and wiping the
-    # in-memory jobs dict before the job can finish. Keep debug=True for
-    # tracebacks, just without the auto-restart.
+    import uvicorn
+
     port = int(os.environ.get("PORT", 5000))
-    app.run(debug=True, use_reloader=False, port=port)
+    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)
